@@ -82,25 +82,54 @@ class ColorSphere:
         self.yyarr = yy * self.dotsz / (self.size * 0.5) - 1.0
 
     def setup_color_body(self):
+        self.brightness = np.array([0.32, 0.50, 0.18])
+        self.cutoff = 0.60  # None tracks self.brightness[1]; False or >= 1.0 disables cutoff
+        self.color_style = ["8col", "equilight"]
+        self._build_ramps()
+
+    def _build_ramps(self):
+        wr, wg, wb = self.brightness
+        B = np.array([0.0, 0.0, 1.0 / wb])
+        C = np.array([0.0, 1.0 / (wg + wb), 1.0 / (wg + wb)])
+        G = np.array([0.0, 1.0 / wg, 0.0])
+        Y = np.array([1.0 / (wr + wg), 1.0 / (wr + wg), 0.0])
+        R = np.array([1.0 / wr, 0.0, 0.0])
+        M = np.array([1.0 / (wr + wb), 0.0, 1.0 / (wr + wb)])
+
+        ramp = {
+            "3col": [B, C, G, Y, R, M, B],
+            "4col": [B, C, G, 0.5 * (G + Y), Y, 0.5 * (Y + R), R, M, B],
+            "6col": [
+                B, C, G, 0.5 * (G + Y), Y,
+                0.75 * Y + 0.25 * R, 0.5 * Y + 0.5 * R, 0.25 * Y + 0.75 * R, R,
+                M, (2.0 * M + B) / 3.0, (M + 2.0 * B) / 3.0, B,
+            ],
+            "8col": [B, C, G, Y, 0.5 * (Y + R), R, M, 0.5 * (M + B), B],
+            "10col": [
+                B, 0.5 * (B + C), C, G, Y,
+                (2.0 * Y + R) / 3.0, (Y + 2.0 * R) / 3.0, R, M, 0.5 * (M + B), B,
+            ],
+        }
         self.ramp_n = {}
         self.ramp_v = {}
         self.ramp_d = {}
-        ramp = {}
-        ramp["3col"] = [[0.0, 0.0, 1.0], [0.0, 0.5, 0.5], [0.0, 1.0, 0.0], [0.5, 0.5, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.5], [0.0, 0.0, 1.0]]
-        ramp["4col"] = [[0.0, 0.0, 1.0], [0.0, 0.5, 0.5], [0.0, 1.0, 0.0], [0.25, 0.75, 0.0], [0.5, 0.5, 0.0], [0.75, 0.25, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.5], [0.0, 0.0, 1.0]]
-        ramp["6col"] = [[0.0, 0.0, 1.0], [0.0, 0.5, 0.5], [0.0, 1.0, 0.0], [0.25, 0.75, 0.0], [0.5, 0.5, 0.0], [0.625, 0.375, 0.0], [0.75, 0.25, 0.0], [0.875, 0.125, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.5], [1.0 / 3, 0.0, 2.0 / 3], [1.0 / 6, 0.0, 5.0 / 6], [0.0, 0.0, 1.0]]
-        ramp["8col"] = [[0.0, 0.0, 1.0], [0.0, 0.5, 0.5], [0.0, 1.0, 0.0], [0.5, 0.5, 0.0], [0.75, 0.25, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.5], [0.25, 0.0, 0.75], [0.0, 0.0, 1.0]]
-        ramp["10col"] = [[0.0, 0.0, 1.0], [0.0, 0.25, 0.75], [0.0, 0.5, 0.5], [0.0, 1.0, 0.0], [0.5, 0.5, 0.0], [4.0 / 6, 2.0 / 6, 0.0], [5.0 / 6, 1.0 / 6, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.5], [0.25, 0.0, 0.75], [0.0, 0.0, 1.0]]
-        for key in ramp:
-            self.ramp_n[key] = len(ramp[key]) - 1
+        for key, verts in ramp.items():
+            self.ramp_n[key] = len(verts) - 1
             self.ramp_v[key] = np.array(
-                list(map(lambda x: x + [max(x)], ramp[key]))
-            ).transpose()
+                [list(v) + [float(np.max(v))] for v in verts]
+            ).T
             self.ramp_d[key] = np.array(
-                list(map(lambda v: np.append(v[1:], v[-1]) - v, self.ramp_v[key]))
+                [np.append(v[1:], v[-1]) - v for v in self.ramp_v[key]]
             )
-        self.brightness = [0.25, 0.54, 0.21]
-        self.color_style = ["8col", "equilight"]
+
+    def set_brightness(self, brightness):
+        self.brightness = np.array(brightness, dtype=float)
+        self._build_ramps()
+        self.draw()
+
+    def set_cutoff(self, val):
+        self.cutoff = val
+        self.draw()
 
     def set_color_style(self, style):
         if type(style) in [list, tuple] and len(style) == 2:
@@ -142,7 +171,11 @@ class ColorSphere:
                 t2 = light
         else:
             br = sum(map(lambda c, b: c * b, rgb, self.brightness))
-            p = min(1.0, (1.0 - ll) / (1.0 - br), (1.0 - ll) / (1.0 - self.brightness[1]))
+            cutoff = self.brightness[1] if self.cutoff is None else self.cutoff
+            if cutoff is False or cutoff >= 1.0:
+                p = min(1.0, (1.0 - ll) / (1.0 - br))
+            else:
+                p = min(1.0, (1.0 - ll) / (1.0 - br), (1.0 - ll) / (1.0 - cutoff))
             t1 = ll * p / ((br - 1.0) * p + 1.0)
             t2 = max(0.0, ll - t1 * br)
         t1 = sat * t1
@@ -152,15 +185,15 @@ class ColorSphere:
     def rotxmatrix(self, ang):
         sa = sin(ang)
         ca = cos(ang)
-        return np.matrix([[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]])
+        return np.array([[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]])
 
     def rotymatrix(self, ang):
         sa = sin(ang)
         ca = cos(ang)
-        return np.matrix([[1, 0, 0], [0, ca, sa], [0, -sa, ca]])
+        return np.array([[1, 0, 0], [0, ca, sa], [0, -sa, ca]])
 
     def origmatrix(self):
-        return np.matrix([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+        return np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
 
     def coordinates(self, xx, yy):
         x = xx / (self.size * 0.5) - 1.0
@@ -170,7 +203,7 @@ class ColorSphere:
         if p2 > r2 + 2.0 * self.rad * self.dotsz / (self.size * 0.5):
             return False
         z = sqrt(max(0.0, r2 - p2))
-        pe = list(map(lambda v: v[0], self.eye * [[x], [y], [z]]))
+        pe = self.eye @ [x, y, z]
         hue = (atan2(pe[0], pe[1]) / (2 * pi)) % 1.0
         if self.rad < 1.0:
             q1 = pe[0] * pe[0] + pe[1] * pe[1]
@@ -200,17 +233,17 @@ class ColorSphere:
         changed = False
         if event.key == "control":
             if event.button == "up":
-                self.eye = self.eye * self.rotxmatrix(-5.0 * pi / 180.0)
+                self.eye = self.eye @ self.rotxmatrix(-5.0 * pi / 180.0)
                 changed = True
             elif event.button == "down":
-                self.eye = self.eye * self.rotxmatrix(5.0 * pi / 180.0)
+                self.eye = self.eye @ self.rotxmatrix(5.0 * pi / 180.0)
                 changed = True
         elif event.key == "shift":
             if event.button == "up":
-                self.eye = self.eye * self.rotymatrix(-5.0 * pi / 180.0)
+                self.eye = self.eye @ self.rotymatrix(-5.0 * pi / 180.0)
                 changed = True
             elif event.button == "down":
-                self.eye = self.eye * self.rotymatrix(5.0 * pi / 180.0)
+                self.eye = self.eye @ self.rotymatrix(5.0 * pi / 180.0)
                 changed = True
         else:
             if event.button == "up":
@@ -261,8 +294,8 @@ class ColorSphere:
                 a = atan2(-q[1], q[2])
                 b = atan2(sqrt(q[1] * q[1] + q[2] * q[2]), q[0])
                 v = atan2(np.vdot(np.cross(q, p1), p2), np.vdot(p1, p2))
-                tt = self.rotxmatrix(b) * self.rotymatrix(a)
-                self.eye = self.starteye * tt.transpose() * self.rotymatrix(v) * tt
+                tt = self.rotxmatrix(b) @ self.rotymatrix(a)
+                self.eye = self.starteye @ tt.T @ self.rotymatrix(v) @ tt
             self.draw()
 
     def color_change_event(self, event):
@@ -276,16 +309,16 @@ class ColorSphere:
     def key_press_event(self, event):
         changed = False
         if event.key == "right":
-            self.eye = self.eye * self.rotxmatrix(-5.0 * pi / 180.0)
+            self.eye = self.eye @ self.rotxmatrix(-5.0 * pi / 180.0)
             changed = True
         elif event.key == "left":
-            self.eye = self.eye * self.rotxmatrix(5.0 * pi / 180.0)
+            self.eye = self.eye @ self.rotxmatrix(5.0 * pi / 180.0)
             changed = True
         elif event.key == "up":
-            self.eye = self.eye * self.rotymatrix(-5.0 * pi / 180.0)
+            self.eye = self.eye @ self.rotymatrix(-5.0 * pi / 180.0)
             changed = True
         elif event.key == "down":
-            self.eye = self.eye * self.rotymatrix(5.0 * pi / 180.0)
+            self.eye = self.eye @ self.rotymatrix(5.0 * pi / 180.0)
             changed = True
         elif event.key == "home":
             self.eye = self.origmatrix()
@@ -300,24 +333,24 @@ class ColorSphere:
         r2 = self.rad * self.rad
         z = np.sqrt((r2 - p2 + np.abs(r2 - p2)) / 2.0)
         mask = (p2 < r2 + 2.0 * self.rad * self.dotsz / (self.size * 0.5)).astype(int)
-        x = np.multiply(x, mask)
-        y = np.multiply(y, mask)
-        z = np.multiply(z, mask)
-        pe = self.eye * [x, y, z]
+        x = x * mask
+        y = y * mask
+        z = z * mask
+        pe = self.eye @ [x, y, z]
         pe = (pe + 1.0 - np.abs(pe - 1.0)) / 2.0
         pe = (pe - 1.0 + np.abs(pe + 1.0)) / 2.0
         hue = (np.arctan2(pe[0], pe[1]) / (2 * pi)) % 1.0
         if self.rad < 1.0:
-            qe = np.multiply(pe, pe)
+            qe = pe * pe
             q1 = qe[0] + qe[1]
             q2 = 1.0001 - qe[2]
             sat = np.sqrt(q1 / q2)
             sat = (sat + 1.0 - np.abs(sat - 1.0)) / 2.0
         else:
-            sat = np.multiply(np.ones(pe[2].shape), mask)
+            sat = np.ones(pe[2].shape) * mask
         light = 1.0 - 2.0 * np.arccos(pe[2]) / pi
         tmp = hue * self.ramp_n[self.color_style[0]]
-        hind = np.floor(np.array(tmp)[0]).astype(int)
+        hind = np.floor(tmp).astype(int)
         hprop = tmp % 1.0
         v = np.take_along_axis(
             self.ramp_v[self.color_style[0]], np.array([hind] * 4), 1
@@ -325,27 +358,29 @@ class ColorSphere:
         d = np.take_along_axis(
             self.ramp_d[self.color_style[0]], np.array([hind] * 4), 1
         )
-        rgbm = np.array(v + np.multiply(d, hprop))
-        rgb = np.divide(np.matrix(rgbm[0:3]), rgbm[3])
+        rgbm = v + d * hprop
+        rgb = rgbm[0:3] / rgbm[3]
         ll = (light + 1.0) * 0.5
         if self.color_style[1] == "linear":
             t1 = 1.0 - np.abs(light)
             t2 = (light + 1.0 - t1) * 0.5
         else:
-            br = self.brightness * rgb
+            br = self.brightness @ rgb
             lmin = (ll + br - np.abs(ll - br)) / 2.0
-            lmin = (lmin + self.brightness[1] - np.abs(lmin - self.brightness[1])) / 2.0
+            cutoff = self.brightness[1] if self.cutoff is None else self.cutoff
+            if cutoff is not False and cutoff < 1.0:
+                lmin = (lmin + cutoff - np.abs(lmin - cutoff)) / 2.0
             p = (1.0 - ll) / (1.0 - lmin)
-            t1 = np.multiply(ll, p) / (np.multiply(br - 1.0, p) + 1.0)
-            t2 = ll - np.multiply(t1, br)
-        t1 = np.multiply(sat, t1)
-        t2 = np.multiply(sat, t2) + np.multiply(ll, 1.0 - sat)
-        rgb = np.add(np.multiply(rgb, t1), t2)
+            t1 = (ll * p) / ((br - 1.0) * p + 1.0)
+            t2 = ll - t1 * br
+        t1 = sat * t1
+        t2 = sat * t2 + ll * (1.0 - sat)
+        rgb = rgb * t1 + t2
         rgb = (rgb + 1.0 - np.abs(rgb - 1.0)) / 2.0
         rgb = (rgb + np.abs(rgb)) / 2.0
         #rgb = np.power(rgb, 0.417)
         rgb = np.where(rgb>0.0031308, np.power(rgb, 1.0/2.4)*1.055 - 0.055, rgb*12.92)
-        return np.array(rgb.transpose()).reshape((101, 101, 3))
+        return rgb.T.reshape((101, 101, 3))
 
 
 class ColorSample:

@@ -427,3 +427,267 @@ class CCGlyph(CCWidget):
                 self.func2(self.data)
 
 
+class CCSlider(CCWidget):
+    def __init__(
+        self,
+        fig,
+        rect,
+        bg,
+        label,
+        vmin,
+        vmax,
+        val,
+        callback,
+        step=None,
+        orientation="horizontal",
+        fmt="{:.2f}",
+        continuous=True,
+        data=None,
+    ):
+        super().__init__(fig, rect)
+        self.label = label
+        self.vmin = float(vmin)
+        self.vmax = float(vmax)
+        self.step = step
+        self.orientation = orientation
+        self.fmt = fmt
+        self.continuous = continuous
+        self.callback = callback
+        self.data = data
+        self.pressed = False
+        self.val = self._clamp_and_snap(val)
+
+        self.gr0 = bg
+        self.gr1 = gray(0.25)
+        self.gr2 = gray(0.4)
+        self.gr3 = gray(0.65)
+        self.gr4 = gray(0.75)
+
+        # Recessed track (dark shadow, light highlight, groove fill, active fill)
+        self.track_bg = mpl.patches.Rectangle(
+            (0, 0), 1, 1, linewidth=0, facecolor=self.gr1, edgecolor=self.gr1
+        )
+        self.track_hi = mpl.patches.Rectangle(
+            (0, 0), 1, 1, linewidth=0, facecolor=self.gr3, edgecolor=self.gr3
+        )
+        self.track_in = mpl.patches.Rectangle(
+            (0, 0), 1, 1, linewidth=0, facecolor=self.gr2, edgecolor=self.gr2
+        )
+        self.track_fill = mpl.patches.Rectangle(
+            (0, 0), 1, 1, linewidth=0, facecolor=self.gr3, edgecolor=self.gr3
+        )
+
+        # Beveled circular knob (matching CCEffect style)
+        self.knob1 = mpl.patches.Ellipse(
+            (0.5, 0.5), 0.1, 0.1, linewidth=0, edgecolor=self.gr2, facecolor=self.gr0
+        )
+        self.knob2 = mpl.patches.Ellipse(
+            (0.5, 0.5), 0.1, 0.1, linewidth=0, edgecolor=self.gr1, fill=False
+        )
+        self.knob3 = mpl.patches.Ellipse(
+            (0.5, 0.5), 0.1, 0.1, linewidth=0, edgecolor=self.gr3, fill=False
+        )
+        self.knob4 = mpl.patches.Ellipse(
+            (0.5, 0.5), 0.1, 0.1, linewidth=0, edgecolor=self.gr2, fill=False
+        )
+
+        self.label_txt = plt.Text(0.0, 0.8, label or "", ha="left", va="center")
+        self.val_txt = plt.Text(1.0, 0.8, "", ha="right", va="center")
+
+        for artist in [
+            self.track_hi,
+            self.track_bg,
+            self.track_in,
+            self.track_fill,
+            self.knob1,
+            self.knob2,
+            self.knob3,
+            self.knob4,
+            self.label_txt,
+            self.val_txt,
+        ]:
+            self.ax.add_artist(artist)
+
+        self.resize()
+        self.redraw()
+
+    def _clamp_and_snap(self, val):
+        v = max(self.vmin, min(self.vmax, float(val)))
+        if self.step:
+            v = self.vmin + round((v - self.vmin) / self.step) * self.step
+            v = max(self.vmin, min(self.vmax, v))
+        return v
+
+    def _val_to_frac(self, val):
+        if self.vmax == self.vmin:
+            return 0.0
+        return (val - self.vmin) / (self.vmax - self.vmin)
+
+    def _pos_to_val(self, event):
+        ax_pos = self.ax.transAxes.inverted().transform((event.x, event.y))
+        coord = ax_pos[0] if self.orientation == "horizontal" else ax_pos[1]
+        if self.t1 == self.t0:
+            frac = 0.0
+        else:
+            frac = (coord - self.t0) / (self.t1 - self.t0)
+        frac = max(0.0, min(1.0, frac))
+        return self._clamp_and_snap(self.vmin + frac * (self.vmax - self.vmin))
+
+    def get_value(self):
+        return self.val
+
+    def set_value(self, val, trigger=False):
+        new_val = self._clamp_and_snap(val)
+        changed = new_val != self.val
+        self.val = new_val
+        self.redraw()
+        if trigger and changed and self.callback:
+            self.callback(self.val, self.data)
+
+    def resize(self):
+        w = max(1.0, self.get_width())
+        h = max(1.0, self.get_height())
+        pixpt = self.get_pixpt()
+        has_text = bool(self.label or self.fmt)
+
+        if self.orientation == "horizontal":
+            self.track_center = 0.32 if has_text else 0.5
+            knob_d_px = min(w * 0.4, h * (0.42 if has_text else 0.72))
+            self.kw = knob_d_px / w
+            self.kh = knob_d_px / h
+            self.dpix = max(1.0, knob_d_px / 10.0)
+            self.dx = self.dpix / w
+            self.dy = self.dpix / h
+            self.t0 = self.kw * 0.5 + 2.0 * self.dx
+            self.t1 = 1.0 - self.t0
+            th = max(3.0, knob_d_px * 0.28) / h
+            bevel_y = max(1.0, self.dpix * 0.5) / h
+            bevel_x = max(1.0, self.dpix * 0.5) / w
+
+            ty = self.track_center - th * 0.5
+            tlen = max(0.0, self.t1 - self.t0)
+            self.track_bg.set_bounds(self.t0 - bevel_x, ty + bevel_y, tlen + 2 * bevel_x, th)
+            self.track_hi.set_bounds(self.t0 + bevel_x, ty - bevel_y, tlen, th)
+            self.track_in.set_bounds(self.t0, ty, tlen, th)
+            self._track_bounds = (self.t0, ty, tlen, th)
+
+            font_px = max(7.0, h * 0.30)
+            self.label_txt.set_position((self.t0, 0.78))
+            self.label_txt.set_ha("left")
+            self.label_txt.set_fontsize(font_px * pixpt)
+            self.val_txt.set_position((self.t1, 0.78))
+            self.val_txt.set_ha("right")
+            self.val_txt.set_fontsize(font_px * pixpt)
+        else:
+            self.track_center = 0.5
+            knob_d_px = min(h * 0.4, w * 0.55)
+            self.kw = knob_d_px / w
+            self.kh = knob_d_px / h
+            self.dpix = max(1.0, knob_d_px / 10.0)
+            self.dx = self.dpix / w
+            self.dy = self.dpix / h
+            self.t0 = (0.14 if has_text else 0.0) + self.kh * 0.5 + 2.0 * self.dy
+            self.t1 = (0.86 if has_text else 1.0) - self.kh * 0.5 - 2.0 * self.dy
+            tw = max(3.0, knob_d_px * 0.28) / w
+            bevel_x = max(1.0, self.dpix * 0.5) / w
+            bevel_y = max(1.0, self.dpix * 0.5) / h
+
+            tx = self.track_center - tw * 0.5
+            tlen = max(0.0, self.t1 - self.t0)
+            self.track_bg.set_bounds(tx - bevel_x, self.t0 + bevel_y, tw, tlen)
+            self.track_hi.set_bounds(tx + bevel_x, self.t0 - bevel_y, tw, tlen)
+            self.track_in.set_bounds(tx, self.t0, tw, tlen)
+            self._track_bounds = (tx, self.t0, tw, tlen)
+
+            font_px = max(7.0, min(w * 0.28, h * 0.08))
+            self.label_txt.set_position((0.5, 0.94))
+            self.label_txt.set_ha("center")
+            self.label_txt.set_fontsize(font_px * pixpt)
+            self.val_txt.set_position((0.5, 0.06))
+            self.val_txt.set_ha("center")
+            self.val_txt.set_fontsize(font_px * pixpt)
+
+        for knob in [self.knob1, self.knob2, self.knob3, self.knob4]:
+            knob.width = self.kw
+            knob.height = self.kh
+        self.knob1.set_linewidth(1.5 * self.dpix * pixpt)
+        self.knob2.set_linewidth(self.dpix * pixpt)
+        self.knob3.set_linewidth(self.dpix * pixpt)
+        self.knob4.set_linewidth(self.dpix * pixpt / 1.5)
+        self.redraw()
+
+    def redraw(self):
+        frac = self._val_to_frac(self.val)
+        pos = self.t0 + frac * (self.t1 - self.t0)
+        if self.orientation == "horizontal":
+            cx, cy = pos, self.track_center
+            t0, ty, tlen, th = self._track_bounds
+            self.track_fill.set_bounds(t0, ty, tlen * frac, th)
+        else:
+            cx, cy = self.track_center, pos
+            tx, t0, tw, tlen = self._track_bounds
+            self.track_fill.set_bounds(tx, t0, tw, tlen * frac)
+
+        self.knob1.set_center((cx, cy))
+        self.knob2.set_center((cx + self.dx / 3.0, cy - self.dy / 3.0))
+        self.knob3.set_center((cx - self.dx / 3.0, cy + self.dy / 3.0))
+        self.knob4.set_center((cx, cy))
+        self.knob1.set_facecolor(self.gr4 if self.pressed else self.gr0)
+
+        if self.fmt:
+            self.val_txt.set_text(self.fmt.format(self.val))
+        else:
+            self.val_txt.set_text("")
+
+        self.fig.canvas.draw_idle()
+
+    def button_press_event(self, event):
+        if event.button != 1:
+            return
+        self.pressed = True
+        new_val = self._pos_to_val(event)
+        changed = new_val != self.val
+        self.val = new_val
+        self.redraw()
+        self.refresh()
+        if self.continuous and changed and self.callback:
+            self.callback(self.val, self.data)
+
+    def motion_notify_event(self, event):
+        if not self.pressed:
+            return
+        new_val = self._pos_to_val(event)
+        if new_val != self.val:
+            self.val = new_val
+            self.redraw()
+            self.refresh()
+            if self.continuous and self.callback:
+                self.callback(self.val, self.data)
+
+    def button_release_event(self, event):
+        if not self.pressed:
+            return
+        self.pressed = False
+        new_val = self._pos_to_val(event)
+        self.val = new_val
+        self.redraw()
+        self.refresh()
+        if not self.continuous and self.callback:
+            self.callback(self.val, self.data)
+
+    def scroll_event(self, event):
+        delta = self.step if self.step else (self.vmax - self.vmin) / 100.0
+        if event.button == "up":
+            self.set_value(self.val + delta, trigger=True)
+        elif event.button == "down":
+            self.set_value(self.val - delta, trigger=True)
+
+    def key_press_event(self, event):
+        delta = self.step if self.step else (self.vmax - self.vmin) / 100.0
+        if event.key in ("right", "up"):
+            self.set_value(self.val + delta, trigger=True)
+        elif event.key in ("left", "down"):
+            self.set_value(self.val - delta, trigger=True)
+
+
+
