@@ -30,8 +30,16 @@ The module requires matplotlib and numpy, and a fairly fast computer to
 run.
 """
 
-import matplotlib.pyplot as plt
+import os
 import matplotlib as mpl
+
+if "MPLBACKEND" not in os.environ and mpl.rcParams._get_backend_or_none() is None:
+    try:
+        mpl.use("TkAgg")
+    except Exception:
+        pass
+
+import matplotlib.pyplot as plt
 import numpy as np
 from math import floor, sqrt, sin, cos, atan2, acos, pi
 
